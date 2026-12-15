@@ -208,8 +208,16 @@ function buildFileInfo(dl) {
     let fn = document.createElement("div");
     fn.textContent = filename;
     fn.className = "download-filename";
-    fn.setAttribute("title", "From " + new URL(dl.url).hostname +
-                             " via " + new URL(dl.referrer).hostname);
+    let title;
+    if (dl.url) {
+        let host = new URL(dl.url).hostname;
+        if (host) {
+            title = "From " + host;
+            if (dl.referrer)
+                 title += " via " + new URL(dl.referrer).hostname;
+        }
+    }
+    fn.setAttribute("title", title || "URL unavailable");
     label.appendChild(fn);
     return label;
 }
