@@ -9,7 +9,10 @@
 	"permissions": [
 		"downloads",
 		"alarms",
-		"storage"
+		"storage",
+		"menus",
+		"menus.overrideContext",
+		"clipboardWrite"
 	],
 	"optional_permissions": [
 		"notifications"

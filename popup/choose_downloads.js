@@ -9,6 +9,92 @@ const alarmPrefix = "autoresume-";
 const alarmMonitor = alarmPrefix + "monitor";
 const alarmPopup = alarmPrefix + "popup";
 
+// Context menu setup
+
+const container = document.querySelector(".active-downloads");
+let activeDownload = null;
+
+// 1. Register native menu items for this popup page only
+
+async function initContextMenu() {
+    await browser.menus.removeAll(); // Prevent duplicate ID errors on reopen
+    const popupUrl = window.location.href;
+
+    browser.menus.create({
+        id: "copy-link",
+        title: "Copy Download URL",
+        contexts: ["all"],
+        documentUrlPatterns: [popupUrl]
+    });
+
+    browser.menus.create({
+        id: "copy-referer",
+        title: "Copy Referer URL",
+        contexts: ["all"],
+        documentUrlPatterns: [popupUrl]
+    });
+
+    browser.menus.create({
+        type: "separator",
+        contexts: ["all"],
+        documentUrlPatterns: [popupUrl]
+    });
+
+    browser.menus.create({
+        id: "remove",
+        title: "Remove",
+        contexts: ["all"],
+        documentUrlPatterns: [popupUrl]
+    });
+}
+
+// Capture the right-clicked row right before Firefox shows the native menu
+container.addEventListener("contextmenu", (event) => {
+    const row = event.target.closest(".download-row");
+    
+    // If user right-clicks outside a download row, cancel the custom menu
+    if (!row) {
+        event.preventDefault();
+        return;
+    }
+
+    activeDownload = {
+        id: Number(row.dataset.id),
+        url: row.dataset.url,
+        referrer: row.dataset.referrer
+    };
+
+    // Disable "Copy Referer URL" if this download has no referrer
+    browser.menus.update("copy-referer", {
+        enabled: Boolean(activeDownload.referrer)
+    });
+
+    // Hide Firefox's default items ("Inspect", "Back", etc.)
+    browser.menus.overrideContext({
+        showDefaults: false
+    });
+});
+
+// Execute the chosen action when a menu item is clicked
+browser.menus.onClicked.addListener(async (info) => {
+    if (!activeDownload) return;
+
+    if (info.menuItemId === "copy-link") {
+        await navigator.clipboard.writeText(activeDownload.url);
+    } else if (info.menuItemId === "copy-referer") {
+        await navigator.clipboard.writeText(activeDownload.referrer);
+    } else if (info.menuItemId === "remove") {
+        await browser.downloads.cancel(activeDownload.id).catch(() => {});
+        await browser.downloads.erase({ id: activeDownload.id });
+        renderDownloads(); // Refresh the list
+    }
+});
+
+// Clean up menu items when the popup closes
+window.addEventListener("unload", () => {
+    browser.menus.removeAll();
+});
+
 // console.debug("autoresume: init popup script");
 
 function downloadCB(ev) {
@@ -83,7 +169,7 @@ function showDownloads(downloads, dlInfo, options) {
     }
 }
 
-function buildStatus(info, dlId, resumable, state_img, state_text) {
+function buildStatus(info, dlId, dl, resumable, state_img, state_text) {
     let row = document.createElement("div");
     row.className = "download-row";
     let status = document.createElement("div");
@@ -109,6 +195,9 @@ function buildStatus(info, dlId, resumable, state_img, state_text) {
     img.setAttribute("title", state_text);
     status.appendChild(img);
     row.appendChild(status);
+    row.dataset.id = dl.id;
+    row.dataset.url = dl.url || "";
+    row.dataset.referrer = dl.referrer || "";
     return row;
 }
 
@@ -119,46 +208,10 @@ function buildFileInfo(dl) {
     let fn = document.createElement("div");
     fn.textContent = filename;
     fn.className = "download-filename";
-    fn.setAttribute("title", "From " + new URL(dl.url).hostname);
-    fn.addEventListener("contextmenu", event => {
-        event.preventDefault();
-        const menu = document.querySelector("#download-menu");
-        menu.hidden = false;
-        menu.style.position = "fixed";
-        menu.style.left = `${event.clientX}px`;
-        menu.style.top = `${event.clientY}px`;
-        menu.download = dl;
-        menu.replaceChildren();
-        _addMenuItem(menu, "copy-link", "Copy Download URL", event => {
-            console.log("copy link");
-            _closeDownloadMenu(menu);
-        });
-        _addMenuItem(menu, "copy-referer", "Copy Referer URL", event => {
-            console.log("copy referer");
-            _closeDownloadMenu(menu);
-        });
-        _addMenuItem(menu, "remove", "Remove", event => {
-            console.log("remove");
-            browser.downloads.erase({id: dl.id});
-            _closeDownloadMenu(menu);
-        });
-    });
+    fn.setAttribute("title", "From " + new URL(dl.url).hostname +
+                             " via " + new URL(dl.referrer).hostname);
     label.appendChild(fn);
     return label;
-}
-
-function _addMenuItem(menu, action, label, callback) {
-    let item = document.createElement("button");
-    item.className = "download-menu-item";
-    item.dataset.action = action;
-    item.textContent = label;
-    item.addEventListener("click", callback);
-    menu.appendChild(item);
-}
-
-function _closeDownloadMenu(menu) {
-    menu.hidden = true;
-
 }
 
 function rateToTime(bytes, rate) {
@@ -210,7 +263,7 @@ function buildTimeInfo(initTime, initSize, curTime, curSize, targetSize) {
 }
 
 function buildDownloadInProgress(info, dlId, dl) {
-    let row = buildStatus(info, dlId, info.auto,
+    let row = buildStatus(info, dlId, dl, info.auto,
                           "../icons/status-running.png", "running");
     let label = buildFileInfo(dl);
     // img.src = "../icons/status-stopped.png";
@@ -226,7 +279,7 @@ function buildDownloadInProgress(info, dlId, dl) {
 }
 
 function buildDownloadComplete(info, dlId, dl) {
-    let row = buildStatus(info, dlId, false,
+    let row = buildStatus(info, dlId, dl, false,
                           "../icons/autoresume-96.png", "complete");
     let label = buildFileInfo(dl);
     // Calculate the download rate and time spent
@@ -243,7 +296,7 @@ function buildDownloadComplete(info, dlId, dl) {
 }
 
 function buildDownloadInterrupted(info, dlId, dl) {
-    let row = buildStatus(info, dlId, dl.canResume,
+    let row = buildStatus(info, dlId, dl, dl.canResume,
                           "../icons/status-stopped.png", "stopped");
     let label = buildFileInfo(dl);
     // img.src = "../icons/status-stopped.png";
@@ -277,6 +330,7 @@ browser.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 // Create a port so that background script can detect
 // when we go away
+initContextMenu();
 const port = browser.runtime.connect({ name: alarmPopup });
 
 // console.debug("finished init popup");
