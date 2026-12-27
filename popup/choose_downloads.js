@@ -16,36 +16,31 @@ let activeDownload = null;
 
 // 1. Register native menu items for this popup page only
 
+const menuItems = new Map([
+    [ "pause", "Pause" ],
+    [ "show-folder", "Show in Folder" ],
+    [ "separator1", null ],
+    [ "goto-referer", "Go To Download Page" ],
+    [ "copy-referer", "Copy Download Page Link" ],
+    [ "copy-link", "Copy Download File Link" ],
+    [ "separator2", null ],
+    [ "delete", "Delete" ],
+    [ "clear-panel", "Clear Preview Panel" ]
+]);
+
 async function initContextMenu() {
     await browser.menus.removeAll(); // Prevent duplicate ID errors on reopen
     const popupUrl = window.location.href;
 
-    browser.menus.create({
-        id: "copy-link",
-        title: "Copy Download URL",
-        contexts: ["all"],
-        documentUrlPatterns: [popupUrl]
-    });
-
-    browser.menus.create({
-        id: "copy-referer",
-        title: "Copy Referer URL",
-        contexts: ["all"],
-        documentUrlPatterns: [popupUrl]
-    });
-
-    browser.menus.create({
-        type: "separator",
-        contexts: ["all"],
-        documentUrlPatterns: [popupUrl]
-    });
-
-    browser.menus.create({
-        id: "remove",
-        title: "Remove",
-        contexts: ["all"],
-        documentUrlPatterns: [popupUrl]
-    });
+    for (const [id, title] of menuItems) {
+        browser.menus.create({
+            type: title ? "normal" : "separator",
+            id: id,
+            title: title,
+            contexts: ["all"],
+            documentUrlPatterns: [popupUrl]
+        });
+    }
 }
 
 // Capture the right-clicked row right before Firefox shows the native menu
@@ -60,11 +55,13 @@ container.addEventListener("contextmenu", (event) => {
 
     activeDownload = {
         id: Number(row.dataset.id),
-        url: row.dataset.url,
-        referrer: row.dataset.referrer
+        dataset: row.dataset
     };
 
-    // Disable "Copy Referer URL" if this download has no referrer
+    // Disable "Referer" items if this download has no referrer
+    browser.menus.update("goto-referer", {
+        enabled: Boolean(activeDownload.referrer)
+    });
     browser.menus.update("copy-referer", {
         enabled: Boolean(activeDownload.referrer)
     });
@@ -79,14 +76,25 @@ container.addEventListener("contextmenu", (event) => {
 browser.menus.onClicked.addListener(async (info) => {
     if (!activeDownload) return;
 
-    if (info.menuItemId === "copy-link") {
-        await navigator.clipboard.writeText(activeDownload.url);
+    if (info.menuItemId === "pause") {
+        await browser.downloads.pause(activeDownload.id);
+    } else if (info.menuItemId === "show-folder") {
+        await browser.downloads.show(activeDownload.id);
+    } else if (info.menuItemId === "goto-referer") {
+        await browser.tabs.create({ url: activeDownload.dataset.referer });
     } else if (info.menuItemId === "copy-referer") {
-        await navigator.clipboard.writeText(activeDownload.referrer);
-    } else if (info.menuItemId === "remove") {
+        await navigator.clipboard.writeText(activeDownload.dataset.referrer);
+    } else if (info.menuItemId === "copy-link") {
+        await navigator.clipboard.writeText(activeDownload.dataset.url);
+    } else if (info.menuItemId === "delete") {
         await browser.downloads.cancel(activeDownload.id).catch(() => {});
         await browser.downloads.erase({ id: activeDownload.id });
         renderDownloads(); // Refresh the list
+    } else if (info.menuItemId === "clear-panel") {
+        await browser.downloads.erase({ state: "complete" });
+    } else {
+        let itemTitle = menuItems.get(info.menuItemId);
+        await alert("\"" + itemTitle + "\" is not implemented yet");
     }
 });
 
